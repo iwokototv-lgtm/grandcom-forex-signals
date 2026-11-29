@@ -10,6 +10,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from . import extra_calendar_sources
 from .economic_calendar import EconomicCalendar
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,13 @@ class EconomicCalendarFilter:
         """
         result = await self._calendar.is_safe_to_trade(symbol, check_time)
         safe = result.get("safe_to_trade", True)
+
+        # Extra sources (Finnhub / Trading Economics). Off unless NEWS_EXTRA_SOURCES is set.
+        if safe and extra_calendar_sources.enabled():
+            extra = await extra_calendar_sources.blocking_events(self._calendar, symbol, check_time)
+            if extra:
+                safe = False
+                result = {"safe_to_trade": False, "blocking_events": extra}
 
         if not safe:
             blocking = result.get("blocking_events", [])
