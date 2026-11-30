@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import hmac
 import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -18,7 +19,7 @@ import pandas as pd
 import ta
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Header
 from fastapi.responses import HTMLResponse
 
 import pineconnector_output
@@ -2586,8 +2587,12 @@ async def get_performance(lookback_days: int = Query(default=30, ge=1, le=365)):
 # Endpoint 11: Trigger Signal Now
 # ---------------------------------------------------------------------------
 @app.post("/api/signals/trigger")
-async def trigger_signal(pair: Optional[str] = None):
-    """Manually trigger signal generation."""
+async def trigger_signal(pair: Optional[str] = None, x_trigger_key: Optional[str] = Header(default=None)):
+    """Manually trigger signal generation. Requires header X-Trigger-Key == TRIGGER_API_KEY.
+    Fails closed: if TRIGGER_API_KEY is unset, every call is refused."""
+    expected = os.environ.get("TRIGGER_API_KEY", "")
+    if not expected or not x_trigger_key or not hmac.compare_digest(x_trigger_key, expected):
+        raise HTTPException(status_code=403, detail="Forbidden")
     if pair:
         pair = pair.upper()
         if pair not in PAIRS:
