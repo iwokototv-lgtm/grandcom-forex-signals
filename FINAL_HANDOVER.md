@@ -13,7 +13,7 @@
 **Admin Account (SUPER USER):**
 ```
 Email: admin@forexsignals.com
-Password: Admin@2024!Forex
+Password: <ADMIN_PASSWORD>
 Role: ADMIN
 ```
 

@@ -329,7 +329,7 @@ frontend:
     status_history:
       - working: "NA"
         agent: "main"
-        comment: "Ready for testing - login with admin@forexsignals.com / Admin@2024!Forex"
+        comment: "Ready for testing - login with admin@forexsignals.com / <ADMIN_PASSWORD>"
       - working: true
         agent: "testing"
         comment: "✅ LOGIN FLOW WORKING PERFECTLY: Form displays correctly, authentication successful with admin credentials, proper redirect to home screen at /home URL. Login/logout cycle functional."

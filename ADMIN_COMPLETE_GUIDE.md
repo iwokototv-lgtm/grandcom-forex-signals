@@ -5,7 +5,7 @@
 **Admin Login:**
 ```
 Email: admin@forexsignals.com
-Password: Admin@2024!Forex
+Password: <ADMIN_PASSWORD>
 ```
 
 **Test User (for testing):**
@@ -42,7 +42,7 @@ I'm creating a full admin panel where you can:
 # Step 1: Login as admin and get token
 TOKEN=$(curl -s -X POST http://localhost:8001/api/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email": "admin@forexsignals.com", "password": "Admin@2024!Forex"}' | \
+  -d '{"email": "admin@forexsignals.com", "password": "<ADMIN_PASSWORD>"}' | \
   python -c "import sys, json; print(json.load(sys.stdin)['access_token'])")
 
 # Step 2: Create signal with current prices

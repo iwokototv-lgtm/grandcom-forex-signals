@@ -14,7 +14,7 @@
 **Admin Login:**
 ```
 Email: admin@forexsignals.com
-Password: Admin@2024!Forex
+Password: <ADMIN_PASSWORD>
 ```
 
 **Test User:**
@@ -144,7 +144,7 @@ Gold showing exceptional strength above 5050 support...
 
 **Admin Info:**
 - App: trader-signal-hub-1.preview.emergentagent.com
-- Admin: admin@forexsignals.com / Admin@2024!Forex
+- Admin: admin@forexsignals.com / <ADMIN_PASSWORD>
 
 ---
 

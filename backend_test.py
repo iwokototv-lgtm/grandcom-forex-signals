@@ -12,7 +12,7 @@ from typing import Dict, Any
 # Configuration
 BASE_URL = "https://gold-signal-debug.preview.emergentagent.com"
 ADMIN_EMAIL = "admin@forexsignals.com"
-ADMIN_PASSWORD = "Admin@2024!Forex"
+ADMIN_PASSWORD = "<ADMIN_PASSWORD>"
 
 def log_test(test_name: str, status: str, details: str = ""):
     """Log test results with consistent formatting"""

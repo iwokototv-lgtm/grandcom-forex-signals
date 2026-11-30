@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 const BASE_URL = 'https://gold-signal-debug.preview.emergentagent.com';
 const ADMIN_EMAIL = 'admin@forexsignals.com';
-const ADMIN_PASSWORD = 'Admin@2024!Forex';
+const ADMIN_PASSWORD = '<ADMIN_PASSWORD>';
 
 test.describe('Subscription Page', () => {
   test.beforeEach(async ({ page }) => {
