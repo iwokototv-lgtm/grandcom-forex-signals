@@ -171,7 +171,19 @@ class MacroFilter:
                 logger.warning("Macro filter missing inputs (scored 0): %s", ", ".join(missing))
 
             # ── Composite macro score ─────────────────────────────────
-            macro_score = sum(factors.values()) / 3.0
+            # Average only the factors whose inputs were available. Missing inputs
+            # used to count as 0 and dilute the score (e.g. DXY-only became dxy/3).
+            available = [
+                key for key, df in (
+                    ("dxy_strength", dxy_df),
+                    ("real_rates", yield_df),
+                    ("inflation_expectations", breakeven_df),
+                ) if df is not None
+            ]
+            if available:
+                macro_score = sum(factors[k] for k in available) / len(available)
+            else:
+                macro_score = 0.0
 
             if macro_score > 0.15:
                 macro_bias = "BULLISH_GOLD"
