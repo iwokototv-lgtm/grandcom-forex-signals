@@ -5,7 +5,7 @@
 ### Admin Account:
 ```
 Email: admin@forexsignals.com
-Password: Admin@2024!Forex
+Password: <ADMIN_PASSWORD>
 Role: ADMIN
 ```
 
@@ -24,7 +24,7 @@ Role: USER
 1. Go to: https://gold-signal-debug.preview.emergentagent.com
 2. Click "Sign Up"
 3. Register with email: `admin@forexsignals.com`
-4. Password: `Admin@2024!Forex`
+4. Password: `<ADMIN_PASSWORD>`
 5. This account has admin privileges
 
 ### Step 2: Create Your Own Admin
@@ -47,7 +47,7 @@ async def create_admin():
     
     admin = {
         'email': 'admin@forexsignals.com',
-        'password_hash': pwd_context.hash('Admin@2024!Forex'),
+        'password_hash': pwd_context.hash('<ADMIN_PASSWORD>'),
         'full_name': 'Admin User',
         'subscription_tier': 'ADMIN',
         'telegram_id': None,
@@ -63,7 +63,7 @@ async def create_admin():
         await db.users.insert_one(admin)
         print('✅ Admin account created!')
         print(f'Email: {admin[\"email\"]}')
-        print(f'Password: Admin@2024!Forex')
+        print(f'Password: <ADMIN_PASSWORD>')
     
     client.close()
 
@@ -271,7 +271,7 @@ python -c "... (see admin creation script above)"
 # 2. Test login
 curl -X POST http://localhost:8001/api/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email": "admin@forexsignals.com", "password": "Admin@2024!Forex"}'
+  -d '{"email": "admin@forexsignals.com", "password": "<ADMIN_PASSWORD>"}'
 
 # 3. Test signals
 curl http://localhost:8001/api/stats
