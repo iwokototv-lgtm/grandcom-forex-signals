@@ -332,6 +332,7 @@ async def fetch_ohlcv_with_retry(
                 f"[{pair}] Fetched {len(df)} {interval} candles "
                 f"(attempt {attempt + 1}/{max_retries})"
             )
+            scan_status.note("data_feed", True, f"{pair} {interval}")
             return df
 
         except asyncio.TimeoutError:
@@ -1065,6 +1066,7 @@ async def generate_trend_breakout_signal(pair: str, strategy: str = "trend_break
     # 1H bars: 5000 bars (~7 months) so the 1200-bar EMA has converged, as in the backtest.
     df = await fetch_ohlcv_with_retry(pair, interval="1h", outputsize=5000, tz="UTC")
     if df is None or len(df) < max(TB_BREAKOUT_N, TB_EMA) + 5:
+        scan_status.note("data_feed", False, f"{pair} 1h: no candles")
         logger.error(f"[{pair}] {strategy}: insufficient candles or API failure")
         _signal_metrics.failed_cycles += 1
         return
@@ -1667,8 +1669,11 @@ async def generate_signal(pair: str) -> None:
         )
 
         # Optional PineConnector alert (off by default; never raises)
-        await pineconnector_output.send_signal(pair, signal_type)
+        pc_sent = await pineconnector_output.send_signal(pair, signal_type)
+        if pineconnector_output.is_enabled():
+            scan_status.note("pineconnector", bool(pc_sent), f"{pair} {signal_type}")
 
+        scan_status.note("telegram", bool(tg_sent), f"{pair} {signal_type}")
         if tg_sent:
             telegram_sent = True
             logger.info(f"[{pair}] ✅ STAGE 4 - TELEGRAM SUCCESS")
@@ -2297,7 +2302,7 @@ app.include_router(backtest_router)
 # ---------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 async def scan_status_page():
-    """Read-only page: last scan result per pair and the next scheduled runs."""
+    """Read-only page: scans, engine status and next scheduled runs."""
     jobs = {j.id: j.next_run_time for j in scheduler.get_jobs()}
     next_runs = [
         (name, str(jobs[name]))
@@ -2306,7 +2311,11 @@ async def scan_status_page():
     ]
     mode = "trend_breakout" if TB_LIVE else "legacy hybrid"
     return scan_status.render_html(
-        scan_status.snapshot(), next_runs, f"{mode}, {SIGNAL_GEN_SCHEDULE}"
+        scan_status.snapshot(),
+        next_runs,
+        f"{mode}, {SIGNAL_GEN_SCHEDULE}",
+        history_rows=scan_status.history(),
+        status_rows=await _engine_status_rows(),
     )
 
 
@@ -2317,7 +2326,35 @@ async def scan_status_json():
         "mode": "trend_breakout" if TB_LIVE else "legacy",
         "schedule": SIGNAL_GEN_SCHEDULE,
         "results": scan_status.snapshot(),
+        "history_24h": scan_status.history(),
+        "components": scan_status.components(),
+        "engine": dict(await _engine_status_rows()),
     }
+
+
+async def _engine_status_rows() -> list[tuple[str, str]]:
+    """Human-readable status of Telegram, PineConnector, data feed, health and scheduler."""
+    def describe(name: str) -> str:
+        st = scan_status.components().get(name)
+        if not st:
+            return "no send or fetch since restart"
+        return (
+            f"last ok {st['last_ok_at'] or '-'}; last failure {st['last_fail_at'] or '-'}; "
+            f"ok {st['ok']} / failed {st['fail']} since restart; last: {st['last_detail']}"
+        )
+
+    try:
+        h = await health()
+    except Exception as exc:
+        h = {"status": f"error: {exc}"}
+    return [
+        ("Health", f"{h.get('status')}, version {h.get('version')}"),
+        ("MongoDB", "connected" if h.get("mongo_connected") else "not connected"),
+        ("Scheduler", "running" if h.get("scheduler_running") else "stopped"),
+        ("Telegram (@grandcomgold)", describe("telegram")),
+        ("PineConnector", ("enabled; " + describe("pineconnector")) if pineconnector_output.is_enabled() else "off"),
+        ("Data feed (TwelveData)", describe("data_feed")),
+    ]
 
 
 @app.get("/api/health")
