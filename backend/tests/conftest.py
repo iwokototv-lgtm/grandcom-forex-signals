@@ -8,9 +8,15 @@ Includes:
 
 import pytest
 import asyncio
+import os
 import requests
 import numpy as np
 from unittest.mock import AsyncMock, MagicMock
+
+# Placeholder values so the startup guard in gold_server_v3 passes under test.
+# Fake values, used only by the test process.
+for _k in ("MONGO_URL", "TELEGRAM_BOT_TOKEN", "TWELVE_DATA_API_KEY"):
+    os.environ.setdefault(_k, "test-placeholder")
 
 @pytest.fixture
 def api_client():
