@@ -36,3 +36,11 @@ def test_write_disabled_by_env(tmp_path, monkeypatch):
     monkeypatch.setenv("SCAN_HEARTBEAT", "off")
     write("XAUUSD", "legacy", "BUY")
     assert not path.exists()
+
+
+def test_write_also_logs_to_stdout_logger(tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("SCAN_HEARTBEAT_FILE", str(tmp_path / "hb.log"))
+    monkeypatch.delenv("SCAN_HEARTBEAT", raising=False)
+    with caplog.at_level("INFO", logger="scan_heartbeat"):
+        write("XAUUSD", "legacy", "BUY", candle_time="2026-11-30 04:00:00")
+    assert any("SCAN_HEARTBEAT" in r.getMessage() and "candle=2026-11-30 04:00:00" in r.getMessage() for r in caplog.records)
