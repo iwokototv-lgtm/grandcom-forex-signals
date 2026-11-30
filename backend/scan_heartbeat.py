@@ -70,5 +70,7 @@ def write(
         )
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
+        # Also to stdout so the line shows in Railway deploy logs.
+        logger.info("SCAN_HEARTBEAT %s", line)
     except Exception as exc:  # observability must never break a scan
         logger.warning(f"scan heartbeat write failed (ignored): {exc}")
