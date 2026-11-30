@@ -51,6 +51,8 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
+_MISSING_INPUTS_WARNED = False
+
 TWELVEDATA_BASE_URL = "https://api.twelvedata.com/time_series"
 
 # TwelveData symbol strings
@@ -155,6 +157,18 @@ class MacroFilter:
             else:
                 breakeven_df = None
             factors["inflation_expectations"] = self._score_breakeven(breakeven_df)
+
+            # Observability: say which macro inputs are missing (once per process).
+            # Missing inputs score 0, so the filter silently goes neutral otherwise.
+            global _MISSING_INPUTS_WARNED
+            missing = [
+                name for name, df in (
+                    ("dxy", dxy_df), ("us10y", yield_df), ("breakeven", breakeven_df),
+                ) if df is None
+            ]
+            if missing and not _MISSING_INPUTS_WARNED:
+                _MISSING_INPUTS_WARNED = True
+                logger.warning("Macro filter missing inputs (scored 0): %s", ", ".join(missing))
 
             # ── Composite macro score ─────────────────────────────────
             macro_score = sum(factors.values()) / 3.0

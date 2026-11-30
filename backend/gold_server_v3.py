@@ -23,6 +23,7 @@ from fastapi.responses import HTMLResponse
 
 import pineconnector_output
 import scan_status
+import scan_heartbeat
 from motor.motor_asyncio import AsyncIOMotorClient
 from telegram import Bot
 
@@ -1314,6 +1315,20 @@ async def generate_signal(pair: str) -> None:
         signal_type = str(hybrid_ctx.get("hybrid_signal", "NEUTRAL")).upper()
         confidence  = float(hybrid_ctx.get("hybrid_confidence", 0.0))
         scan_status.record(pair, "legacy", signal_type, confidence=confidence)
+        # Heartbeat: one line per scan showing the signal and the last closed candle.
+        try:
+            scan_heartbeat.write(
+                pair,
+                "legacy",
+                signal_type,
+                candle_time=(str(df["datetime"].iloc[-1]) if "datetime" in df.columns else None),
+                confidence=round(confidence, 1),
+                smc=hybrid_ctx.get("smc_score"),
+                mtf=hybrid_ctx.get("mtf_alignment"),
+                regime=hybrid_ctx.get("market_regime"),
+            )
+        except Exception:
+            pass
         entry       = float(hybrid_ctx.get("entry", 0) or ind["price"])
         if entry <= 0:
             entry = ind["price"]
