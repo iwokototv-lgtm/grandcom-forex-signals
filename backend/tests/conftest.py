@@ -2,7 +2,6 @@
 Pytest configuration and shared fixtures.
 
 Includes:
-  - HTTP integration test fixtures (api_client, admin_token, authenticated_client)
   - Signal generation unit/integration test fixtures (mock_position_manager,
     mock_risk_manager, mock_reversal_detector, sample_ohlcv_df)
 """
@@ -10,16 +9,8 @@ Includes:
 import pytest
 import asyncio
 import requests
-import os
 import numpy as np
 from unittest.mock import AsyncMock, MagicMock
-
-BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'https://gold-signal-debug.preview.emergentagent.com').rstrip('/')
-
-# Test credentials
-ADMIN_EMAIL = "admin@forexsignals.com"
-ADMIN_PASSWORD = "Admin@2024!Forex"
-
 
 @pytest.fixture
 def api_client():
@@ -28,30 +19,6 @@ def api_client():
     session.headers.update({"Content-Type": "application/json"})
     return session
 
-
-@pytest.fixture
-def admin_token(api_client):
-    """Get admin authentication token"""
-    response = api_client.post(f"{BASE_URL}/api/auth/login", json={
-        "email": ADMIN_EMAIL,
-        "password": ADMIN_PASSWORD
-    })
-    assert response.status_code == 200, f"Admin login failed: {response.text}"
-    data = response.json()
-    assert "access_token" in data
-    return data["access_token"]
-
-
-@pytest.fixture
-def authenticated_client(api_client, admin_token):
-    """Session with auth header"""
-    api_client.headers.update({"Authorization": f"Bearer {admin_token}"})
-    return api_client
-
-
-# ─────────────────────────────────────────────────────────────────────────
-# Signal Generation Test Fixtures
-# ─────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="session")
 def event_loop():
