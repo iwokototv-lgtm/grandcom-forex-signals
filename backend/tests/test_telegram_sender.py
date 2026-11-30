@@ -198,7 +198,7 @@ class TestBotLifecycle:
              patch("gold_server_v3.scheduler") as mock_sched, \
              patch("asyncio.create_task"):
 
-            mock_ct.reset = MagicMock()
+            mock_ct.reset = AsyncMock()
             mock_ct.set_db = MagicMock()
             mock_rm.set_telegram = MagicMock()
             mock_rm.set_account_balance = MagicMock()
@@ -236,7 +236,7 @@ class TestBotLifecycle:
              patch("gold_server_v3.scheduler") as mock_sched, \
              patch("asyncio.create_task"):
 
-            mock_ct.reset = MagicMock()
+            mock_ct.reset = AsyncMock()
             mock_ct.set_db = MagicMock()
             mock_rm.set_telegram = MagicMock()
             mock_rm.set_account_balance = MagicMock()
