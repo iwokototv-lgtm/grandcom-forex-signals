@@ -2058,8 +2058,13 @@ async def lifespan(app: FastAPI):
     if not OPENAI_API_KEY:
         missing.append("OPENAI_API_KEY / EMERGENT_LLM_KEY")
 
+    # Keys the engine cannot run without: refuse to start instead of failing every scan.
+    fatal = [k for k in missing if k in ("TELEGRAM_BOT_TOKEN", "TWELVE_DATA_API_KEY")]
+    if fatal:
+        logger.error(f"❌ Missing required env vars, refusing to start: {fatal}")
+        raise RuntimeError(f"Missing required env vars: {fatal}")
     if missing:
-        logger.error(f"❌ Missing env vars: {missing}")
+        logger.warning(f"⚠️ Missing optional env vars: {missing}")
     else:
         logger.info("✅ All required environment variables present")
 
