@@ -83,6 +83,8 @@ HONEST_CONFIDENCE = os.environ.get("HONEST_CONFIDENCE", "false").strip().lower()
 
 # Minimum final confidence required to send a signal (after filters)
 MIN_CONFIDENCE_FOR_SIGNAL = float(os.environ.get("MIN_CONFIDENCE_FOR_SIGNAL", "90.0"))
+# Maximum final confidence allowed to send a signal. Default 100 = no upper limit.
+MAX_CONFIDENCE_FOR_SIGNAL = float(os.environ.get("MAX_CONFIDENCE_FOR_SIGNAL", "100.0"))
 
 logger.info(
     f"HybridPortfolioV3 weights loaded — "
@@ -1323,7 +1325,7 @@ class HybridPortfolioSystemV3:
 
                 meets_threshold = (
                     signal in ("BUY", "SELL")
-                    and final_confidence >= MIN_CONFIDENCE_FOR_SIGNAL
+                    and MIN_CONFIDENCE_FOR_SIGNAL <= final_confidence <= MAX_CONFIDENCE_FOR_SIGNAL
                 )
 
                 result.update({
@@ -1340,7 +1342,7 @@ class HybridPortfolioSystemV3:
 
                 if not meets_threshold:
                     result["rejection_reason"] = (
-                        f"LOW_CONFIDENCE: {final_confidence:.1f}% < {MIN_CONFIDENCE_FOR_SIGNAL}%"
+                        f"LOW_CONFIDENCE: {final_confidence:.1f}% outside {MIN_CONFIDENCE_FOR_SIGNAL}-{MAX_CONFIDENCE_FOR_SIGNAL}%"
                         if signal in ("BUY", "SELL")
                         else f"FILTERS_FAILED: {filter_result.get('filters_failed', [])}"
                     )

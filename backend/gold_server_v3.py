@@ -1474,6 +1474,7 @@ async def generate_signal(pair: str) -> None:
             MIN_MTF_ALIGNMENT_PCT as _MIN_MTF,
             MIN_SMC_SCORE as _MIN_SMC,
             MIN_CONFIDENCE_FOR_SIGNAL as _MIN_CONF,
+            MAX_CONFIDENCE_FOR_SIGNAL as _MAX_CONF,
         )
 
         mtf_alignment_val = float(hybrid_ctx.get("mtf_alignment", 0))
@@ -1541,9 +1542,9 @@ async def generate_signal(pair: str) -> None:
         )
 
         # Reject if final confidence below threshold
-        if cf_final_confidence < _MIN_CONF:
+        if cf_final_confidence < _MIN_CONF or cf_final_confidence > _MAX_CONF:
             reason = (
-                f"Final confidence {cf_final_confidence:.1f}% < {_MIN_CONF}% threshold "
+                f"Final confidence {cf_final_confidence:.1f}% outside {_MIN_CONF}-{_MAX_CONF}% range "
                 f"(filters: {cf_filters_passed}/3 passed, failed: {cf_filters_failed})"
             )
             logger.warning(f"[{pair}] ❌ SIGNAL REJECTED: {reason}")
