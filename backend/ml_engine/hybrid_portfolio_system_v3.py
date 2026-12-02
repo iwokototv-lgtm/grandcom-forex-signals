@@ -1097,9 +1097,6 @@ class HybridPortfolioSystemV3:
                 # Cap at 85% if any filter fails
                 final_confidence = min(final_confidence, 85.0)
 
-            if filters_passed == 3:
-                # All filters passed → guarantee 95%+ confidence
-                final_confidence = min(99.0, max(95.0, final_confidence))
 
         # Downgrade to NEUTRAL if fewer than 2 filters pass
         final_signal = signal if filters_passed >= 2 else "NEUTRAL"
