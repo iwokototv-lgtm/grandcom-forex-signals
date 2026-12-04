@@ -32,7 +32,7 @@ import os
 import pandas as pd
 import numpy as np
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 
 from .multi_timeframe_confirmation import MultiTimeframeConfirmation
@@ -598,9 +598,14 @@ class HybridPortfolioSystemV3:
     ) -> Optional[str]:
         """
         Return a rejection reason if a BUY/SELL should be blocked, else None.
-        Evaluated on the last 4H candle of df (the candle the engine treats as current).
+        Evaluated on the last CLOSED 4H candle. TwelveData includes the still-forming
+        candle as the newest row, so it is dropped when its open time + 4h is in the future.
         """
         try:
+            if "datetime" in df.columns and len(df) > 1:
+                last_open = pd.to_datetime(df["datetime"].iloc[-1], utc=True).to_pydatetime()
+                if last_open + timedelta(hours=4) > datetime.now(timezone.utc):
+                    df = df.iloc[:-1]
             last = df.iloc[-1]
             o, h = float(last["open"]), float(last["high"])
             l, c = float(last["low"]), float(last["close"])

@@ -75,3 +75,31 @@ def test_clean_buy_passes():
 def test_missing_data_does_not_block():
     eng = _engine()
     assert eng._reversal_guard_check(pd.DataFrame(), "BUY", "BUY", "BUY") is None
+
+
+def _dt_df(rows, last_open_offset_hours):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    times = [now - timedelta(hours=4 * (len(rows) - 1 - i)) for i in range(len(rows))]
+    # shift the last open time so the final row is either closed or still forming
+    times[-1] = now - timedelta(hours=last_open_offset_hours)
+    df = _df(rows)
+    df["datetime"] = times
+    return df
+
+
+def test_forming_last_row_is_dropped():
+    eng = _engine()
+    # Last row is a bearish forming candle (would block BUY), but it opened 30 min ago,
+    # so it is still forming. The guard must judge the previous, closed bullish candle.
+    rows = _flat() + [(100.0, 101.0, 99.9, 100.8), (101.0, 101.5, 100.5, 100.0)]
+    df = _dt_df(rows, last_open_offset_hours=0.5)
+    assert eng._reversal_guard_check(df, "BUY", "BUY", "BUY") is None
+
+
+def test_closed_last_row_is_judged():
+    eng = _engine()
+    # Last row opened 5 hours ago, so it is closed. Its bearish body must block BUY.
+    rows = _flat() + [(100.0, 101.0, 99.9, 100.8), (101.0, 101.5, 100.5, 100.0)]
+    df = _dt_df(rows, last_open_offset_hours=5)
+    assert "bearish" in eng._reversal_guard_check(df, "BUY", "BUY", "BUY")
