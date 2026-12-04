@@ -32,7 +32,7 @@ import os
 import pandas as pd
 import numpy as np
 from typing import Dict, Any, List, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import logging
 
 from .multi_timeframe_confirmation import MultiTimeframeConfirmation
@@ -85,6 +85,10 @@ HONEST_CONFIDENCE = os.environ.get("HONEST_CONFIDENCE", "false").strip().lower()
 MIN_CONFIDENCE_FOR_SIGNAL = float(os.environ.get("MIN_CONFIDENCE_FOR_SIGNAL", "90.0"))
 # Maximum final confidence allowed to send a signal. Default 100 = no upper limit.
 MAX_CONFIDENCE_FOR_SIGNAL = float(os.environ.get("MAX_CONFIDENCE_FOR_SIGNAL", "100.0"))
+
+# Reversal guards (4H candle, exhaustion, trend alignment, A-vs-B conflict).
+# Default off: when false, signal output is unchanged.
+REVERSAL_GUARDS_ENABLED = os.environ.get("REVERSAL_GUARDS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 
 logger.info(
     f"HybridPortfolioV3 weights loaded — "
@@ -584,6 +588,65 @@ class HybridPortfolioSystemV3:
             return val if not np.isnan(val) else 0.0
         except Exception:
             return 0.0
+
+    def _reversal_guard_check(
+        self,
+        df: pd.DataFrame,
+        signal: str,
+        vote_a: str,
+        vote_b: str,
+    ) -> Optional[str]:
+        """
+        Return a rejection reason if a BUY/SELL should be blocked, else None.
+        Evaluated on the last CLOSED 4H candle. TwelveData includes the still-forming
+        candle as the newest row, so it is dropped when its open time + 4h is in the future.
+        """
+        try:
+            if "datetime" in df.columns and len(df) > 1:
+                last_open = pd.to_datetime(df["datetime"].iloc[-1], utc=True).to_pydatetime()
+                if last_open + timedelta(hours=4) > datetime.now(timezone.utc):
+                    df = df.iloc[:-1]
+            last = df.iloc[-1]
+            o, h = float(last["open"]), float(last["high"])
+            l, c = float(last["low"]), float(last["close"])
+        except Exception:
+            return None  # no candle data: do not block on missing data
+
+        # 1. Candle direction and rejection wick
+        rng = h - l
+        if rng > 0:
+            upper_wick = h - max(o, c)
+            lower_wick = min(o, c) - l
+            if signal == "BUY":
+                if c < o:
+                    return "REVERSAL_GUARD: BUY blocked, last 4H candle is bearish"
+                if upper_wick / rng > 0.5:
+                    return f"REVERSAL_GUARD: BUY blocked, upper rejection wick {upper_wick / rng:.0%} of range"
+            elif signal == "SELL":
+                if c > o:
+                    return "REVERSAL_GUARD: SELL blocked, last 4H candle is bullish"
+                if lower_wick / rng > 0.5:
+                    return f"REVERSAL_GUARD: SELL blocked, lower rejection wick {lower_wick / rng:.0%} of range"
+
+        # 2. Overextension vs EMA(20) +/- 2.5 ATR(14)
+        closes = df["close"].astype(float)
+        ema20 = float(closes.ewm(span=20, adjust=False).mean().iloc[-1])
+        atr14 = self._calculate_atr(df, 14)
+        if atr14 > 0:
+            if signal == "BUY" and c > ema20 + 2.5 * atr14:
+                return f"REVERSAL_GUARD: BUY blocked, close {c:.2f} above EMA20+2.5ATR ({ema20 + 2.5 * atr14:.2f})"
+            if signal == "SELL" and c < ema20 - 2.5 * atr14:
+                return f"REVERSAL_GUARD: SELL blocked, close {c:.2f} below EMA20-2.5ATR ({ema20 - 2.5 * atr14:.2f})"
+
+        # 3. Trend alignment: Engine A must vote the signal direction
+        if vote_a != signal:
+            return f"REVERSAL_GUARD: {signal} blocked, Engine A trend is {vote_a}"
+
+        # 4. Core conflict: A and B actively opposing each other
+        if {vote_a, vote_b} == {"BUY", "SELL"}:
+            return f"REVERSAL_GUARD: {signal} blocked, Engine A={vote_a} vs Engine B={vote_b}"
+
+        return None
 
     def _is_in_demand_zone(self, df: pd.DataFrame, lookback: int = 30) -> bool:
         """
@@ -1286,6 +1349,20 @@ class HybridPortfolioSystemV3:
                     return result
 
                 # Raw confidence from weighted score (0–100%)
+                if REVERSAL_GUARDS_ENABLED:
+                    guard_reason = self._reversal_guard_check(df_4h, signal, signal_a, signal_b)
+                    if guard_reason:
+                        logger.warning(f"HybridPortfolioV3 [{symbol}]: {guard_reason}")
+                        result.update({
+                            "signal":          "NEUTRAL",
+                            "confidence":      0.0,
+                            "meets_threshold": False,
+                            "rejection_reason": guard_reason,
+                            "weighted_scores": {"buy": buy_score, "sell": sell_score},
+                            "weights":         weights,
+                        })
+                        return result
+
                 composite_pct = round(weighted_confidence * 100, 1)
 
                 # ── Confirmation Filters (Layer 3) ────────────────────
