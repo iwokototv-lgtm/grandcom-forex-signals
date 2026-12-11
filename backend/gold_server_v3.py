@@ -25,6 +25,7 @@ from fastapi.responses import HTMLResponse
 import pineconnector_output
 import scan_status
 import scan_heartbeat
+import scan_store
 from motor.motor_asyncio import AsyncIOMotorClient
 from telegram import Bot
 
@@ -1263,6 +1264,8 @@ async def generate_signal(pair: str) -> None:
                 "confidence_score_v34": hybrid_result.get("confidence_score_v34", 0.0),
                 "component_votes": hybrid_result.get("component_votes", {}),
                 "weighted_scores": hybrid_result.get("weighted_scores", {}),
+                "consensus": hybrid_result.get("consensus", {}),
+                "block_reason": hybrid_result.get("rejection_reason"),
             }
             logger.info(
                 f"[{pair}] Hybrid v3.4: signal={hybrid_ctx['hybrid_signal']} "
@@ -1283,7 +1286,18 @@ async def generate_signal(pair: str) -> None:
     try:
         signal_type = str(hybrid_ctx.get("hybrid_signal", "NEUTRAL")).upper()
         confidence  = float(hybrid_ctx.get("hybrid_confidence", 0.0))
-        scan_status.record(pair, "legacy", signal_type, confidence=confidence)
+        scan_status.record(
+            pair, "legacy", signal_type, confidence=confidence,
+            reason=scan_store.summarize(hybrid_ctx),
+        )
+        await scan_store.save({
+            "pair": pair,
+            "signal": signal_type,
+            "confidence": confidence,
+            "component_votes": hybrid_ctx.get("component_votes", {}),
+            "consensus": hybrid_ctx.get("consensus", {}),
+            "block_reason": hybrid_ctx.get("block_reason"),
+        })
         # Heartbeat: one line per scan showing the signal and the last closed candle.
         try:
             scan_heartbeat.write(
@@ -2047,6 +2061,7 @@ async def lifespan(app: FastAPI):
             _mongo_client = AsyncIOMotorClient(MONGO_URL, serverSelectionTimeoutMS=5000)
             _db = _mongo_client[DB_NAME]
             await _db.command("ping")
+            scan_store.set_db(_db)
             logger.info(f"✅ MongoDB connected — db={DB_NAME}")
         except Exception as exc:
             logger.error(f"❌ MongoDB connection failed: {exc}")

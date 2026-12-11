@@ -14,7 +14,7 @@ Architecture:
   Component MC — Macro Filter       (Fed bias, 10Y yield, DXY, news)
 
 Signal logic: WEIGHTED VOTING based on backtest performance (not equal majority vote).
-  Weights (v3.3): A=40%, B=25%, C=20%, D=15%. Consensus threshold: 0.50.
+  Weights (v3.3): A=40%, B=25%, C=20%, D=15%. Consensus threshold: 0.30.
   Confirmation filters: MTF alignment >= 80%, SMC score >= 7/10, no high-impact news.
   Target confidence: 95%+.
 
@@ -89,6 +89,28 @@ MAX_CONFIDENCE_FOR_SIGNAL = float(os.environ.get("MAX_CONFIDENCE_FOR_SIGNAL", "1
 # Reversal guards (4H candle, exhaustion, trend alignment, A-vs-B conflict).
 # Default off: when false, signal output is unchanged.
 REVERSAL_GUARDS_ENABLED = os.environ.get("REVERSAL_GUARDS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+
+# When true and the 4H frame has no usable volume (spot XAUUSD/XAUEUR), Engine D's
+# weight is shared out across A, B and C in proportion to their weights. Default off.
+SPOT_NO_VOLUME_REWEIGHT = os.environ.get("SPOT_NO_VOLUME_REWEIGHT", "false").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _volume_missing(df) -> bool:
+    """True when the frame has no usable volume (missing column, or all zero or NaN)."""
+    if df is None or "volume" not in df.columns:
+        return True
+    vol = pd.to_numeric(df["volume"], errors="coerce").fillna(0)
+    return bool((vol <= 0).all())
+
+
+def effective_weights(volume_missing: bool) -> Dict[str, float]:
+    """Engine weights for this scan. With the flag on and no volume, D's weight goes to A, B and C pro rata."""
+    base = {"A_trend": WEIGHT_A, "B_sr": WEIGHT_B, "C_mtf": WEIGHT_C, "D_vol": WEIGHT_D}
+    price_total = WEIGHT_A + WEIGHT_B + WEIGHT_C
+    if not (SPOT_NO_VOLUME_REWEIGHT and volume_missing) or price_total <= 0:
+        return base
+    scale = (price_total + WEIGHT_D) / price_total
+    return {"A_trend": WEIGHT_A * scale, "B_sr": WEIGHT_B * scale, "C_mtf": WEIGHT_C * scale, "D_vol": 0.0}
 
 logger.info(
     f"HybridPortfolioV3 weights loaded — "
@@ -628,15 +650,15 @@ class HybridPortfolioSystemV3:
                 if lower_wick / rng > 0.5:
                     return f"REVERSAL_GUARD: SELL blocked, lower rejection wick {lower_wick / rng:.0%} of range"
 
-        # 2. Overextension vs EMA(20) +/- 2.5 ATR(14)
+        # 2. Overextension vs EMA(20) +/- 3.5 ATR(14)
         closes = df["close"].astype(float)
         ema20 = float(closes.ewm(span=20, adjust=False).mean().iloc[-1])
         atr14 = self._calculate_atr(df, 14)
         if atr14 > 0:
-            if signal == "BUY" and c > ema20 + 2.5 * atr14:
-                return f"REVERSAL_GUARD: BUY blocked, close {c:.2f} above EMA20+2.5ATR ({ema20 + 2.5 * atr14:.2f})"
-            if signal == "SELL" and c < ema20 - 2.5 * atr14:
-                return f"REVERSAL_GUARD: SELL blocked, close {c:.2f} below EMA20-2.5ATR ({ema20 - 2.5 * atr14:.2f})"
+            if signal == "BUY" and c > ema20 + 3.5 * atr14:
+                return f"REVERSAL_GUARD: BUY blocked, close {c:.2f} above EMA20+3.5ATR ({ema20 + 3.5 * atr14:.2f})"
+            if signal == "SELL" and c < ema20 - 3.5 * atr14:
+                return f"REVERSAL_GUARD: SELL blocked, close {c:.2f} below EMA20-3.5ATR ({ema20 - 3.5 * atr14:.2f})"
 
         # 3. Trend alignment: Engine A must vote the signal direction
         if vote_a != signal:
@@ -1291,29 +1313,32 @@ class HybridPortfolioSystemV3:
                 }
                 result["component_votes"] = votes
 
-                # v3.3 weights (A=40%, B=25%, C=20%, D=15%)
-                weights = {
-                    "A_trend": WEIGHT_A,  # Trend Confirmation (40%)
-                    "B_sr":    WEIGHT_B,  # Support/Resistance (25%)
-                    "C_mtf":   WEIGHT_C,  # Multi-Timeframe    (20%)
-                    "D_vol":   WEIGHT_D,  # Volume Confirmation (15%)
-                }
+                # v3.3 weights (A=40%, B=25%, C=20%, D=15%); D is shared out when SPOT_NO_VOLUME_REWEIGHT applies
+                weights = effective_weights(_volume_missing(df_4h))
 
                 # Binary weighted voting — each agreeing component contributes
                 # its full weight to the directional score
                 buy_score = (
-                    (WEIGHT_A if signal_a == "BUY" else 0) +
-                    (WEIGHT_B if signal_b == "BUY" else 0) +
-                    (WEIGHT_C if signal_c == "BUY" else 0) +
-                    (WEIGHT_D if signal_d == "BUY" else 0)
+                    (weights["A_trend"] if signal_a == "BUY" else 0) +
+                    (weights["B_sr"] if signal_b == "BUY" else 0) +
+                    (weights["C_mtf"] if signal_c == "BUY" else 0) +
+                    (weights["D_vol"] if signal_d == "BUY" else 0)
                 )
 
                 sell_score = (
-                    (WEIGHT_A if signal_a == "SELL" else 0) +
-                    (WEIGHT_B if signal_b == "SELL" else 0) +
-                    (WEIGHT_C if signal_c == "SELL" else 0) +
-                    (WEIGHT_D if signal_d == "SELL" else 0)
+                    (weights["A_trend"] if signal_a == "SELL" else 0) +
+                    (weights["B_sr"] if signal_b == "SELL" else 0) +
+                    (weights["C_mtf"] if signal_c == "SELL" else 0) +
+                    (weights["D_vol"] if signal_d == "SELL" else 0)
                 )
+
+                # Scores for the scan log (read by scan_store)
+                result["consensus"] = {
+                    "buy_score": round(buy_score, 4),
+                    "sell_score": round(sell_score, 4),
+                    "threshold": CONSENSUS_THRESHOLD,
+                    "weights": {k: round(v, 4) for k, v in weights.items()},
+                }
 
                 # Determine consensus signal — 50% threshold allows 2-3 strategies to agree
                 if buy_score > sell_score and buy_score >= CONSENSUS_THRESHOLD:
