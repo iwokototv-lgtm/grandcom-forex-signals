@@ -47,6 +47,24 @@ def summarize(ctx: Dict[str, Any]) -> str:
     return " | ".join(parts)
 
 
+async def recent(limit: int = 50) -> list:
+    """Newest scan records, oldest-safe: returns [] if no DB or the read fails."""
+    if _db is None:
+        return []
+    limit = max(1, min(int(limit), 500))
+    try:
+        cursor = _db[COLLECTION].find({}, {"_id": 0}).sort("created_at", -1).limit(limit)
+        docs = await asyncio.wait_for(cursor.to_list(length=limit), timeout=WRITE_TIMEOUT_SECONDS)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"scan_store: read failed: {exc}")
+        return []
+    for d in docs:
+        for k, v in list(d.items()):
+            if isinstance(v, datetime):
+                d[k] = v.isoformat()
+    return docs
+
+
 async def save(doc: Dict[str, Any]) -> bool:
     """Insert one scan record. Returns False (never raises) if no DB or the write fails."""
     if _db is None:

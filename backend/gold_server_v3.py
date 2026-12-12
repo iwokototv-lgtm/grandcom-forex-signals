@@ -2301,6 +2301,12 @@ async def scan_status_page():
     )
 
 
+@app.get("/api/scan-history")
+async def scan_history_json(limit: int = 50):
+    """Durable scan records from MongoDB (newest first). Read-only."""
+    return {"scans": await scan_store.recent(limit)}
+
+
 @app.get("/api/scan-status")
 async def scan_status_json():
     """JSON form of the scan status page."""
