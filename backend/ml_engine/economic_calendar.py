@@ -191,10 +191,10 @@ class EconomicCalendar:
     def _parse_event(self, item: Dict) -> Optional[Dict]:
         """Parse a raw calendar event."""
         try:
-            # ForexFactory format
+            # ForexFactory format (current feed: ISO date with offset, "country" = currency code)
             date_str = item.get("date", "")
             time_str = item.get("time", "")
-            currency = item.get("currency", "").upper()
+            currency = (item.get("currency") or item.get("country") or "").upper()
             impact = item.get("impact", "").lower()
             title = item.get("title", item.get("event", ""))
 
@@ -203,7 +203,9 @@ class EconomicCalendar:
 
             # Parse datetime
             try:
-                if time_str and time_str not in ("All Day", "Tentative", ""):
+                if "T" in date_str:
+                    dt = datetime.fromisoformat(date_str).astimezone(timezone.utc)
+                elif time_str and time_str not in ("All Day", "Tentative", ""):
                     dt_str = f"{date_str} {time_str}"
                     dt = datetime.strptime(dt_str, "%m-%d-%Y %I:%M%p").replace(tzinfo=timezone.utc)
                 else:
