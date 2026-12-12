@@ -49,9 +49,9 @@ def test_sell_blocked_on_bullish_candle():
 def test_overextension_blocks_buy():
     eng = _engine()
     hist = [(100.0, 100.5, 99.5, 100.0) for _ in range(30)]
-    # strong bullish candle far above EMA20 + 2.5 ATR
+    # strong bullish candle far above EMA20 + 3.5 ATR
     df = _df(hist + [(100.0, 120.0, 100.0, 119.5)])
-    assert "EMA20+2.5ATR" in eng._reversal_guard_check(df, "BUY", "BUY", "NEUTRAL")
+    assert "EMA20+3.5ATR" in eng._reversal_guard_check(df, "BUY", "BUY", "NEUTRAL")
 
 
 def test_trend_alignment_blocks_neutral_a():
