@@ -2278,6 +2278,9 @@ app = FastAPI(
 from backtest_api import router as backtest_router
 app.include_router(backtest_router)
 
+from candle_export_api import router as candle_export_router
+app.include_router(candle_export_router)
+
 
 # ---------------------------------------------------------------------------
 # Endpoint 1: Health Check
