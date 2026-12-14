@@ -90,6 +90,11 @@ MAX_CONFIDENCE_FOR_SIGNAL = float(os.environ.get("MAX_CONFIDENCE_FOR_SIGNAL", "1
 # Default off: when false, signal output is unchanged.
 REVERSAL_GUARDS_ENABLED = os.environ.get("REVERSAL_GUARDS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 
+# When true (and reversal guards are on), Engine A being NEUTRAL no longer blocks a BUY/SELL
+# if Engines B and C both agree with the signal. Engine A voting the opposite direction still
+# blocks. Default off: when false, guard 3 blocks any signal Engine A does not vote for.
+ALLOW_NEUTRAL_TREND_CONFIRMATION = os.environ.get("ALLOW_NEUTRAL_TREND_CONFIRMATION", "false").strip().lower() in ("1", "true", "yes", "on")
+
 # When true and the 4H frame has no usable volume (spot XAUUSD/XAUEUR), Engine D's
 # weight is shared out across A, B and C in proportion to their weights. Default off.
 SPOT_NO_VOLUME_REWEIGHT = os.environ.get("SPOT_NO_VOLUME_REWEIGHT", "false").strip().lower() in ("1", "true", "yes", "on")
@@ -617,6 +622,7 @@ class HybridPortfolioSystemV3:
         signal: str,
         vote_a: str,
         vote_b: str,
+        vote_c: Optional[str] = None,
     ) -> Optional[str]:
         """
         Return a rejection reason if a BUY/SELL should be blocked, else None.
@@ -662,7 +668,15 @@ class HybridPortfolioSystemV3:
 
         # 3. Trend alignment: Engine A must vote the signal direction
         if vote_a != signal:
-            return f"REVERSAL_GUARD: {signal} blocked, Engine A trend is {vote_a}"
+            # Neutral A may pass only with the flag on and B and C both agreeing with the signal.
+            a_neutral_confirmed = (
+                ALLOW_NEUTRAL_TREND_CONFIRMATION
+                and vote_a == "NEUTRAL"
+                and vote_b == signal
+                and vote_c == signal
+            )
+            if not a_neutral_confirmed:
+                return f"REVERSAL_GUARD: {signal} blocked, Engine A trend is {vote_a}"
 
         # 4. Core conflict: A and B actively opposing each other
         if {vote_a, vote_b} == {"BUY", "SELL"}:
@@ -1375,7 +1389,7 @@ class HybridPortfolioSystemV3:
 
                 # Raw confidence from weighted score (0–100%)
                 if REVERSAL_GUARDS_ENABLED:
-                    guard_reason = self._reversal_guard_check(df_4h, signal, signal_a, signal_b)
+                    guard_reason = self._reversal_guard_check(df_4h, signal, signal_a, signal_b, signal_c)
                     if guard_reason:
                         logger.warning(f"HybridPortfolioV3 [{symbol}]: {guard_reason}")
                         result.update({
