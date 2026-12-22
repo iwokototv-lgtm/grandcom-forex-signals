@@ -44,6 +44,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import json
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -364,6 +365,44 @@ class MacroFilter:
         except Exception as exc:
             logger.warning(f"MacroFilter fetch error [{key}]: {exc}")
             return None
+
+
+# ── Historical slicing (research/backtest only) ──────────────────────────────
+#
+# TIMESTAMP CONVENTION (enforced here):
+#   A daily DXY row is labelled by its OPEN date (naive labels are read as UTC).
+#   Its CLOSE is assumed to be open + 1 day. The row is usable at decision time T
+#   only if close <= T. This is conservative: if the feed actually labels bars by
+#   close, the usable set is still a subset of the truly available set.
+#   Publication/availability timing of DXY is NOT established, so this slice makes
+#   the data non-leaking, not historically valid (see HybridPortfolioSystemV3
+#   HISTORICAL_MACRO_ENABLED).
+DXY_DAILY_BAR_DURATION = timedelta(days=1)
+
+
+def slice_daily_to_decision(
+    df: Optional[pd.DataFrame],
+    decision_time: datetime,
+) -> Optional[pd.DataFrame]:
+    """
+    Return only the daily rows whose assumed CLOSE is at or before decision_time.
+
+    Future rows (and the row still forming at decision_time) are dropped, so
+    the caller cannot read them. Returns None when df is None or no row is usable.
+    Raises ValueError for a naive decision_time (refuses to guess its timezone).
+    """
+    if df is None or len(df) == 0:
+        return None
+    if decision_time.tzinfo is None:
+        raise ValueError("decision_time is naive; refusing to guess its timezone")
+    if "datetime" not in df.columns:
+        raise ValueError("DXY frame has no 'datetime' column; cannot slice safely")
+    opens = pd.to_datetime(df["datetime"], utc=True)
+    closes = opens + pd.Timedelta(DXY_DAILY_BAR_DURATION)
+    mask = (closes <= pd.Timestamp(decision_time)).to_numpy()
+    if not mask.any():
+        return None
+    return df.loc[mask].reset_index(drop=True)
 
 
 # Module-level singleton (api_key read from environment at import time)
