@@ -26,12 +26,10 @@ def api_client():
     return session
 
 
-@pytest.fixture(scope="session")
-def event_loop():
-    """Create a single event loop for the entire test session (async tests)."""
-    loop = asyncio.get_event_loop_policy().new_event_loop()
-    yield loop
-    loop.close()
+# No session-scoped `event_loop` override: pytest-asyncio owns the loop per
+# async test. A cached session loop was left unset as current when a sync test
+# called asyncio.run() (which clears the current loop), so later async tests
+# raised "There is no current event loop".
 
 
 @pytest.fixture
