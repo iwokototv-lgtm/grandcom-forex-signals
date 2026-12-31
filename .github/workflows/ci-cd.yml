@@ -51,7 +51,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    # Deployment is managed by Railway's GitHub integration.
+    if: ${{ false }}
 
     steps:
     - uses: actions/checkout@v3
