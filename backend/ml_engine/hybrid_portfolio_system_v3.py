@@ -44,7 +44,7 @@ from .strategy_router import StrategyRouter
 from .feature_engineering import FeatureEngineer
 from .mean_reversion_core import MeanReversionCore
 from .price_action_core import PriceActionCore
-from .macro_filter import MacroFilter
+from .macro_filter import MacroFilter, slice_daily_to_decision
 from .volume_confirmation import VolumeConfirmationStrategy
 
 
@@ -172,6 +172,16 @@ def _get_pa_thresholds(symbol: str) -> Dict[str, float]:
     }
 
 
+# Historical macro scoring (backtests only, i.e. when as_of is passed).
+# Publication/availability timing of the DXY, US10Y and breakeven inputs is NOT
+# established, so historical macro validity is not claimed. Default False: the
+# macro component returns a labelled neutral result instead of scoring history.
+# Live calls (as_of=None) are unaffected.
+HISTORICAL_MACRO_ENABLED = False
+MACRO_DISABLED_STATUS = "DISABLED — macro publication timing unverified"
+MACRO_DXY_UNAVAILABLE_STATUS = "NEUTRAL — DXY input unavailable"
+
+
 class HybridPortfolioSystemV3:
     """
     Hybrid portfolio system combining 3 independent strategies with weighted voting.
@@ -217,7 +227,13 @@ class HybridPortfolioSystemV3:
     strategy_mode parameter selects which approach to use.
     """
 
-    def __init__(self, account_balance: float = 10000.0):
+    def __init__(self, account_balance: float = 10000.0, calendar_mode: str = "live"):
+        if calendar_mode not in self.CALENDAR_MODES:
+            raise ValueError(
+                f"calendar_mode must be one of {self.CALENDAR_MODES}; got {calendar_mode!r}"
+            )
+        self.calendar_mode = calendar_mode
+        self.calendar_skipped = 0
         self.account_balance = account_balance
         self.version = "3.3.0"
 
@@ -616,6 +632,17 @@ class HybridPortfolioSystemV3:
         except Exception:
             return 0.0
 
+    def _forming_row_is_open(self, df: pd.DataFrame, now_ref: datetime, close_fn=None) -> bool:
+        """True when the newest row is still forming at now_ref.
+
+        Default (close_fn None): 4H rule, open + 4h in the future. A close_fn maps the
+        row's open instant to its close instant (used for D1 Sydney session closes).
+        """
+        last_open = pd.to_datetime(df["datetime"].iloc[-1], utc=True).to_pydatetime()
+        if close_fn is None:
+            return last_open + timedelta(hours=4) > now_ref
+        return close_fn(last_open) > now_ref
+
     def _reversal_guard_check(
         self,
         df: pd.DataFrame,
@@ -623,16 +650,19 @@ class HybridPortfolioSystemV3:
         vote_a: str,
         vote_b: str,
         vote_c: Optional[str] = None,
+        as_of: Optional[datetime] = None,
+        close_fn=None,
     ) -> Optional[str]:
         """
         Return a rejection reason if a BUY/SELL should be blocked, else None.
+        close_fn is optional (D1 mode passes the Sydney session close); None keeps the 4H rule.
         Evaluated on the last CLOSED 4H candle. TwelveData includes the still-forming
         candle as the newest row, so it is dropped when its open time + 4h is in the future.
         """
         try:
             if "datetime" in df.columns and len(df) > 1:
-                last_open = pd.to_datetime(df["datetime"].iloc[-1], utc=True).to_pydatetime()
-                if last_open + timedelta(hours=4) > datetime.now(timezone.utc):
+                now_ref = as_of if as_of is not None else datetime.now(timezone.utc)
+                if self._forming_row_is_open(df, now_ref, close_fn=close_fn):
                     df = df.iloc[:-1]
             last = df.iloc[-1]
             o, h = float(last["open"]), float(last["high"])
@@ -1059,6 +1089,7 @@ class HybridPortfolioSystemV3:
         self,
         signal_vote: str,
         corr_dfs: Optional[Dict[str, Any]] = None,
+        as_of: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         """
         Macro context filter using DXY strength, real rates, and
@@ -1066,9 +1097,31 @@ class HybridPortfolioSystemV3:
 
         Returns a confidence_modifier (-0.20 if macro opposes the signal,
         0.0 otherwise) and a macro_bias string.
+
+        as_of given (historical/backtest): correlation frames are sliced to rows
+        closed by as_of, so future rows cannot be read. Historical scoring is
+        only run when HISTORICAL_MACRO_ENABLED is True; otherwise a neutral
+        result labelled MACRO_DISABLED_STATUS is returned.
         """
+        if as_of is not None:
+            if not HISTORICAL_MACRO_ENABLED:
+                # Reporting reason only: a missing DXY input is reported before timing.
+                _dxy_missing = (corr_dfs or {}).get("DXY") is None
+                return {
+                    "macro_score": 0.0,
+                    "macro_bias": "NEUTRAL",
+                    "confidence_modifier": 0.0,
+                    "factors": {},
+                    "valid": False,
+                    "status": MACRO_DXY_UNAVAILABLE_STATUS if _dxy_missing else MACRO_DISABLED_STATUS,
+                    "macro_reason": "dxy_unavailable" if _dxy_missing else "timing_unverified",
+                }
+            sliced: Dict[str, Any] = {}
+            for key, frame in (corr_dfs or {}).items():
+                sliced[key] = slice_daily_to_decision(frame, as_of) if key == "DXY" else None
+            corr_dfs = sliced
         try:
-            return self.macro_filter_engine.analyze(
+            out = self.macro_filter_engine.analyze(
                 signal_vote=signal_vote,
                 corr_dfs=corr_dfs,
                 fetch_live=False,
@@ -1082,11 +1135,40 @@ class HybridPortfolioSystemV3:
                 "factors": {},
                 "valid": False,
                 "error": str(exc),
+                "status": "ERROR — macro scoring failed",
+                "macro_reason": "error",
             }
+        # Reporting labels only: scores, modifiers and bias are returned unchanged.
+        if out.get("valid") and out.get("dxy_available"):
+            out["macro_reason"] = "valid"
+            out["status"] = "VALID — DXY scored"
+        elif out.get("valid"):
+            out["macro_reason"] = "dxy_unavailable"
+            out["status"] = MACRO_DXY_UNAVAILABLE_STATUS
+        else:
+            out["macro_reason"] = "error"
+            out.setdefault("status", "ERROR — macro scoring failed")
+        return out
 
     # ------------------------------------------------------------------
     # Confirmation Filters (Layer 3 — v3.3)
     # ------------------------------------------------------------------
+
+    # "live": production calendar feed (current week, wall clock).
+    # "disabled": backtests. The calendar is never read; no historical dataset exists.
+    CALENDAR_MODES = ("live", "disabled")
+    CALENDAR_STATUS_DISABLED = "DISABLED — no historical calendar data"
+
+    async def _calendar_check(self, symbol: str) -> Dict[str, Any]:
+        """Calendar check. In disabled mode the calendar is not read at all."""
+        if self.calendar_mode == "disabled":
+            self.calendar_skipped += 1
+            return {
+                "safe_to_trade": True,
+                "reason": "CALENDAR_DISABLED_BACKTEST",
+                "status": self.CALENDAR_STATUS_DISABLED,
+            }
+        return await self.economic_calendar.is_safe_to_trade(symbol)
 
     async def _apply_confirmation_filters(
         self,
@@ -1151,7 +1233,7 @@ class HybridPortfolioSystemV3:
         # Filter 3: Economic News
         try:
             has_news = await asyncio.wait_for(
-                self.economic_calendar.is_safe_to_trade(pair),
+                self._calendar_check(pair),
                 timeout=10.0,
             )
             safe_to_trade = has_news.get("safe_to_trade", True)
@@ -1226,6 +1308,7 @@ class HybridPortfolioSystemV3:
         price_data: Optional[Dict[str, pd.Series]] = None,
         strategy_mode: str = "original",
         corr_dfs: Optional[Dict[str, Any]] = None,
+        as_of: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         """
         Multi-strategy signal generation pipeline.
@@ -1264,7 +1347,7 @@ class HybridPortfolioSystemV3:
             # ── Economic Calendar pre-flight ──────────────────────────
             try:
                 calendar_check = await asyncio.wait_for(
-                    self.economic_calendar.is_safe_to_trade(symbol),
+                    self._calendar_check(symbol),
                     timeout=10.0,
                 )
             except asyncio.TimeoutError:
@@ -1389,7 +1472,7 @@ class HybridPortfolioSystemV3:
 
                 # Raw confidence from weighted score (0–100%)
                 if REVERSAL_GUARDS_ENABLED:
-                    guard_reason = self._reversal_guard_check(df_4h, signal, signal_a, signal_b, signal_c)
+                    guard_reason = self._reversal_guard_check(df_4h, signal, signal_a, signal_b, signal_c, as_of=as_of)
                     if guard_reason:
                         logger.warning(f"HybridPortfolioV3 [{symbol}]: {guard_reason}")
                         result.update({
@@ -1581,7 +1664,7 @@ class HybridPortfolioSystemV3:
                 base_conf_pct = round(best.get("confidence", 0.0) * 100, 1)
 
                 # Apply macro filter
-                comp_mc = self._component_macro_filter(signal, corr_dfs)
+                comp_mc = self._component_macro_filter(signal, corr_dfs, as_of=as_of)
                 result["components"]["macro_filter"] = comp_mc
                 modifier      = comp_mc.get("confidence_modifier", 0.0)
                 composite_pct = round(base_conf_pct + modifier * 100, 1)
@@ -1624,7 +1707,7 @@ class HybridPortfolioSystemV3:
 
                 # Macro filter uses the MR vote as the primary signal direction
                 primary_vote = comp_mr.get("vote") if comp_mr.get("vote") != "NEUTRAL" else comp_pa.get("vote", "NEUTRAL")
-                comp_mc = self._component_macro_filter(primary_vote, corr_dfs)
+                comp_mc = self._component_macro_filter(primary_vote, corr_dfs, as_of=as_of)
 
                 result["components"]["mean_reversion"] = comp_mr
                 result["components"]["price_action"]   = comp_pa

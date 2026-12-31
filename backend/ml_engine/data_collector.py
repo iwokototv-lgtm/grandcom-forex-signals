@@ -402,8 +402,10 @@ class SignalResultTracker:
 
 
 # Global instances
-historical_collector = HistoricalDataCollector()
-signal_tracker = SignalResultTracker()
+# An explicitly empty MONGO_URL makes AsyncIOMotorClient("") raise at import,
+# so the singletons are skipped and left as None in that case only.
+historical_collector = HistoricalDataCollector() if MONGO_URL.strip() else None
+signal_tracker = SignalResultTracker() if MONGO_URL.strip() else None
 
 
 async def initialize_data_collection():
